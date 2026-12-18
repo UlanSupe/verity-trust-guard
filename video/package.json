@@ -1,0 +1,17 @@
+{
+  "name": "verity-video",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render Verity out/verity.mp4"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.549",
+    "@remotion/google-fonts": "^4.0.549",
+    "@remotion/media-utils": "^4.0.549",
+    "@remotion/transitions": "^4.0.549",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.549"
+  }
+}

@@ -1,0 +1,321 @@
+# app.id is filled in by `forge register` (needs `forge login`).
+app:
+  id: ari:cloud:ecosystem::app/7b96f0a9-482e-44a8-98b2-74c53febac1b
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  # One installation for both apps: one database, one Rovo agent. Confluence is where pages live.
+  compatibility:
+    confluence:
+      required: true
+    jira:
+      required: false
+  rovo:
+    tag: verity
+    description: Verified context for people and agents - trust scores and conflicts
+      for Confluence pages
+    keywords:
+      - trust
+      - stale-docs
+      - conflicts
+      - context
+modules:
+  sql:
+    - key: main
+      engine: mysql
+  trigger:
+    - key: on-page-change
+      function: on-page-change-fn
+      events:
+        - avi:confluence:created:page
+        - avi:confluence:updated:page
+    - key: on-issue-change
+      function: deal-check-fn
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+    - key: on-install
+      function: on-install-fn
+      events:
+        - avi:forge:installed:app
+  scheduledTrigger:
+    - key: daily-sweep
+      function: daily-sweep-fn
+      interval: day
+  consumer:
+    - key: scan-consumer
+      queue: scan-queue
+      function: scan-consumer-fn
+  rovo:agent:
+    - key: verity-agent
+      name: Verity
+      description: Gives the approved value for facts teams repeat (refund window,
+        discounts, SLAs, prices) and flags pages that are out of date.
+      prompt: resource:prompts;verity-agent.txt
+      conversationStarters:
+        - What is our refund window?
+        - What is the biggest discount I can offer?
+        - Which pages in this space contradict each other?
+        - Review the open conflicts with me
+      actions:
+        - get-trusted-context
+        - get-page-trust
+        - list-conflicts
+        - record-verdict
+        - create-fix-task
+        - apply-fix
+  rovo:mcp:
+    - key: verity-mcp
+      name: Verity MCP
+      tools:
+        - get-trusted-context
+        - get-page-trust
+        - list-conflicts
+        - record-verdict
+        - create-fix-task
+        - apply-fix
+  action:
+    - key: get-trusted-context
+      name: Get trusted context
+      function: get-trusted-context-fn
+      actionVerb: GET
+      description: Searches Confluence and returns the best pages for a question
+        ranked by relevance and trust score, with warnings and replacement
+        pages.
+      inputs:
+        query:
+          title: Query
+          type: string
+          required: true
+          description: The question or topic to find verified pages for.
+        spaceKey:
+          title: Space key
+          type: string
+          required: false
+          description: Limit the search to one Confluence space.
+    - key: get-page-trust
+      name: Get page trust
+      function: get-page-trust-fn
+      actionVerb: GET
+      description: Returns the trust score of one Confluence page with every piece of
+        evidence and its conflicts.
+      inputs:
+        pageId:
+          title: Page ID
+          type: string
+          required: true
+          description: The Confluence page id.
+    - key: list-conflicts
+      name: List conflicts
+      function: list-conflicts-fn
+      actionVerb: GET
+      description: Lists pages in a space that state different values for the same fact. For open conflicts it also returns the decisions holding up work (who decides, days open, open work items that wait on each and what they block) and the people most work waits on.
+      inputs:
+        spaceKey:
+          title: Space key
+          type: string
+          required: true
+          description: The Confluence space key.
+        state:
+          title: State
+          type: string
+          required: false
+          description: open (default), confirmed or dismissed.
+    - key: record-verdict
+      name: Record conflict verdict
+      function: record-verdict-fn
+      actionVerb: UPDATE
+      description: Confirms or dismisses a conflict between two pages. Only call after
+        the user explicitly agrees.
+      inputs:
+        conflictId:
+          title: Conflict ID
+          type: integer
+          required: true
+          description: The id from list-conflicts.
+        verdict:
+          title: Verdict
+          type: string
+          required: true
+          description: confirmed or dismissed.
+    - key: apply-fix
+      name: Fix stale value on page
+      function: apply-fix-fn
+      actionVerb: UPDATE
+      description: Fixes one stale value on a Confluence page from the newer side of a Verity conflict. Call without previewId to get the change, show it, then call again with the preview's baseVersion and previewId to write it.
+      inputs:
+        conflictId:
+          title: Conflict ID
+          type: integer
+          required: true
+          description: The id from list-conflicts or get-page-trust.
+        pageId:
+          title: Page ID
+          type: string
+          required: true
+          description: The Confluence page with the stale (older) value.
+        baseVersion:
+          title: Base version
+          type: integer
+          required: false
+          description: The page version from the preview. Omit to get the preview; pass it to apply.
+        previewId:
+          title: Preview ID
+          type: string
+          required: false
+          description: The previewId from the preview. Without it the call only previews; with it and baseVersion it applies exactly the change shown.
+    - key: create-fix-task
+      name: Create fix task
+      function: create-fix-task-fn
+      actionVerb: CREATE
+      description: Creates a Jira task for the page owner with Verity's evidence.
+      inputs:
+        pageId:
+          title: Page ID
+          type: string
+          required: true
+          description: The Confluence page id.
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: Overrides the project mapped to the page's space.
+  confluence:contentBylineItem:
+    - key: verity-badge
+      title: Verity
+      resource: byline-ui
+      render: native
+      resolver:
+        function: resolver-fn
+      dynamicProperties:
+        function: byline-props-fn
+  rovo:skill:
+    - key: verity-skill
+      source:
+        dir: skills/verity
+      dependencies:
+        tools:
+          - get-trusted-context
+          - get-page-trust
+          - list-conflicts
+          - record-verdict
+          - apply-fix
+          - create-fix-task
+  confluence:contentAction:
+    - key: verity-capture
+      title: Add to Fact Registry (Verity)
+      resource: capture-ui
+      render: native
+      resolver:
+        function: resolver-fn
+  confluence:spacePage:
+    - key: verity-space-health
+      title: Verity Health
+      resource: space-health-ui
+      render: native
+      resolver:
+        function: resolver-fn
+      route: verity-health
+  confluence:globalSettings:
+    - key: verity-settings
+      title: Verity
+      resource: settings-ui
+      render: native
+      resolver:
+        function: resolver-fn
+  jira:issuePanel:
+    - key: verity-issue-context
+      title: Verity · documentation health
+      icon: resource:icons;verity.svg
+      resource: issue-panel-ui
+      render: native
+      resolver:
+        function: resolver-fn
+  # Experimental (Preview module): a deal above a cap in the fact registry gets a comment; blocked only when the registry is verified.
+  jira:workflowValidator:
+    - key: verity-deal-guard
+      name: Verity deal guard
+      description: Checks the deal against the caps in the Verity fact registry (for example the max discount) and comments with the approved limit and its owner. Blocks only when the registry page is verified.
+      function: deal-guard-fn
+      errorMessage: This deal is above a limit in the Verity fact registry.
+  # JQL: verityStaleDocs > 0 (issues whose finished work left a page stale), verityMinTrust < 50 (risky linked docs).
+  jira:entityProperty:
+    - key: verity-docs-index
+      entityType: issue
+      propertyKey: verity-docs
+      values:
+        - path: count
+          type: number
+          searchAlias: verityDocs
+        - path: minTrust
+          type: number
+          searchAlias: verityMinTrust
+    - key: verity-stale-docs-index
+      entityType: issue
+      propertyKey: verity-stale-docs
+      values:
+        - path: count
+          type: number
+          searchAlias: verityStaleDocs
+  function:
+    - key: resolver-fn
+      handler: index.uiResolver
+    - key: byline-props-fn
+      handler: index.bylineProperties
+    - key: get-trusted-context-fn
+      handler: index.getTrustedContextAction
+    - key: get-page-trust-fn
+      handler: index.getPageTrustAction
+    - key: list-conflicts-fn
+      handler: index.listConflictsAction
+    - key: record-verdict-fn
+      handler: index.recordVerdictAction
+    - key: create-fix-task-fn
+      handler: index.createFixTaskAction
+    - key: apply-fix-fn
+      handler: index.applyFixAction
+    - key: deal-guard-fn
+      handler: index.dealGuard
+    - key: deal-check-fn
+      handler: index.onIssueChange
+    - key: on-page-change-fn
+      handler: index.onPageChange
+    - key: on-install-fn
+      handler: index.onInstall
+    - key: daily-sweep-fn
+      handler: index.dailySweep
+      timeoutSeconds: 900
+    - key: scan-consumer-fn
+      handler: index.scanConsumer
+      timeoutSeconds: 900
+resources:
+  - key: prompts
+    path: prompts
+  - key: byline-ui
+    path: src/ui/byline.tsx
+  - key: space-health-ui
+    path: src/ui/spaceHealth.tsx
+  - key: settings-ui
+    path: src/ui/settings.tsx
+  - key: issue-panel-ui
+    path: src/ui/issuePanel.tsx
+  - key: capture-ui
+    path: src/ui/capture.tsx
+  - key: icons
+    path: resources/icons
+permissions:
+  scopes:
+    - read:confluence-content.permission
+    - read:confluence-content.summary
+    - read:page:confluence
+    - write:page:confluence
+    - read:space:confluence
+    - search:confluence
+    - read:confluence-user
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:graph:page:confluence
+    - read:graph:issue:jira
+    - read:graph:user:atlassian

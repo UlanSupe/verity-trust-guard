@@ -1,0 +1,10 @@
+node_modules/
+.env
+dist/
+.superpowers/
+coverage/
+docs/private/
+.cache/
+.deep-ideator/
+graphify-out/
+.neurograph/
